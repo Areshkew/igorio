@@ -501,12 +501,17 @@ pub fn sequence() -> u32 {
 pub fn copy_image(window: HWND, image: &Image) -> Result<(), ClipError> {
     let png = encode_png(image).map_err(|error| ClipError::Payload(error.to_string()))?;
     let dib = dibv5(image);
+    // Prepare both movable blocks before touching the user's clipboard. If either allocation
+    // or lock fails, the previous clipboard contents remain intact.
+    let png = Global::new(&png)?;
+    let dib = Global::new(&dib)?;
+    let png_format = ids().png;
     let _open = Open::new(window)?;
     // SAFETY: the clipboard is open by this thread; it sends `WM_DESTROYCLIPBOARD` to the
     // previous owner, which is why this runs on a worker.
     unsafe { EmptyClipboard() }.map_err(|error| win32("EmptyClipboard", &error))?;
-    Global::new(&png)?.set(ids().png)?;
-    Global::new(&dib)?.set(DIBV5)
+    png.set(png_format)?;
+    dib.set(DIBV5)
 }
 
 /// A readable name for a format id: the registered name, or the `CF_` name.
