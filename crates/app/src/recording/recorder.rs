@@ -67,6 +67,8 @@ use windows::core::{
     BOOL, Error, GUID, HSTRING, IInspectable, Interface, PCSTR, PCWSTR, Result, factory, s,
 };
 
+use super::audio;
+
 const SECOND: i64 = 10_000_000;
 const DEFAULT_FPS: u32 = 60;
 const DEFAULT_CAP: Size = (3840, 2160);
@@ -271,6 +273,8 @@ pub struct RecordingConfig {
     pub cursor: CursorMode,
     pub max_size: Size,
     pub fps: u32,
+    /// Also record the default microphone, mixed with the system sound.
+    pub microphone: bool,
 }
 
 impl RecordingConfig {
@@ -281,6 +285,7 @@ impl RecordingConfig {
             cursor: CursorMode::System,
             max_size: DEFAULT_CAP,
             fps: DEFAULT_FPS,
+            microphone: false,
         }
     }
 }
@@ -340,6 +345,10 @@ pub struct RecordingMetrics {
     pub crop: FrameTiming,
     pub write: FrameTiming,
     pub cursor: FrameTiming,
+    /// The recording has a sound track.
+    pub audio: bool,
+    /// Why a sound source is missing or went silent part way.
+    pub audio_error: Option<String>,
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -1601,6 +1610,36 @@ struct Writer {
     inner: IMFSinkWriter,
     stream: u32,
     allocator: IMFVideoSampleAllocatorEx,
+    /// The AAC stream for the sound, when the recording has one.
+    audio: Option<u32>,
+}
+
+/// AAC at 160 kbps: 20,000 bytes per second.
+const AAC_BYTES_PER_SECOND: u32 = 20_000;
+
+fn audio_type(subtype: &GUID) -> Result<IMFMediaType> {
+    // SAFETY: creates an owned media type on the initialized MTA.
+    let ty = unsafe { MFCreateMediaType()? };
+    // SAFETY: these attributes use their documented types and value ranges.
+    unsafe {
+        ty.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        ty.SetGUID(&MF_MT_SUBTYPE, subtype)?;
+        ty.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        ty.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, audio::RATE)?;
+        ty.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, audio::CHANNELS)?;
+        if *subtype == MFAudioFormat_AAC {
+            ty.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, AAC_BYTES_PER_SECOND)?;
+            ty.SetUINT32(&MF_MT_AAC_PAYLOAD_TYPE, 0)?;
+        } else {
+            ty.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, audio::BLOCK)?;
+            ty.SetUINT32(
+                &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+                audio::RATE * audio::BLOCK,
+            )?;
+            ty.SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)?;
+        }
+    }
+    Ok(ty)
 }
 
 fn attributes(capacity: u32) -> Result<IMFAttributes> {
@@ -1634,7 +1673,8 @@ fn video_type(size: Size, fps: u32, subtype: &GUID) -> Result<IMFMediaType> {
 }
 
 impl Writer {
-    fn open(path: &Path, gpu: &Gpu, fps: u32, hardware: bool) -> Result<Self> {
+    /// `audio`: add the sound's AAC stream.
+    fn open(path: &Path, gpu: &Gpu, fps: u32, hardware: bool, audio: bool) -> Result<Self> {
         let size = gpu.output_size;
         let attrs = attributes(7)?;
         let (mut token, mut manager) = (0, None);
@@ -1694,18 +1734,51 @@ impl Writer {
         let inner = unsafe { MFCreateSinkWriterFromURL(&url, None::<&IMFByteStream>, &attrs)? };
         // SAFETY: the writer is configured in order with live, compatible media types.
         let stream = unsafe { inner.AddStream(&output)? };
-        // Audio extension point: add an AAC stream here and feed it WASAPI PCM aligned
-        // by packet QPC position to the first capture frame before muxing.
         // SAFETY: stream was returned by this writer and the input type matches the video stream.
-        unsafe {
-            inner.SetInputMediaType(stream, &input, None::<&IMFAttributes>)?;
-            inner.BeginWriting()?;
-        }
+        unsafe { inner.SetInputMediaType(stream, &input, None::<&IMFAttributes>)? };
+        let audio = if audio {
+            let output = audio_type(&MFAudioFormat_AAC)?;
+            let input = audio_type(&MFAudioFormat_PCM)?;
+            // SAFETY: the writer has not begun; the PCM input matches what `audio` captures.
+            unsafe {
+                let stream = inner.AddStream(&output)?;
+                inner.SetInputMediaType(stream, &input, None::<&IMFAttributes>)?;
+                Some(stream)
+            }
+        } else {
+            None
+        };
+        // SAFETY: every stream has its input type.
+        unsafe { inner.BeginWriting()? };
         Ok(Self {
             inner,
             stream,
             allocator,
+            audio,
         })
+    }
+
+    /// Writes sound (16-bit stereo PCM) at `time` for `duration` (100 ns units).
+    fn write_audio(&self, pcm: &[u8], time: i64, duration: i64) -> Result<()> {
+        let Some(stream) = self.audio else {
+            return Ok(());
+        };
+        let len = u32::try_from(pcm.len()).map_err(|_| error("audio chunk too large"))?;
+        // SAFETY: the buffer holds `len` bytes while locked; the sample is ours until
+        // WriteSample retains it.
+        unsafe {
+            let buffer = MFCreateMemoryBuffer(len)?;
+            let mut data = std::ptr::null_mut();
+            buffer.Lock(&mut data, None, None)?;
+            std::ptr::copy_nonoverlapping(pcm.as_ptr(), data, pcm.len());
+            buffer.Unlock()?;
+            buffer.SetCurrentLength(len)?;
+            let sample = MFCreateSample()?;
+            sample.AddBuffer(&buffer)?;
+            sample.SetSampleTime(time)?;
+            sample.SetSampleDuration(duration)?;
+            self.inner.WriteSample(stream, &sample)
+        }
     }
 
     fn encoder(&self) -> Option<(bool, String)> {
@@ -1981,10 +2054,35 @@ impl AttemptContext<'_> {
             return Err(error("stopped before the first recording frame"));
         }
         attempt.retry_software = hardware;
-        let writer = stage(
-            "configure H.264 Sink Writer",
-            Writer::open(path, &gpu, fps, hardware),
-        )?;
+        // Sound is best effort: a source that does not start (no device, no access to the
+        // microphone) is left out, and without a sound track (no AAC encoder) the recording
+        // goes on silent.
+        let mut endpoints = vec![audio::Endpoint::System];
+        if self.config.microphone {
+            endpoints.push(audio::Endpoint::Microphone);
+        }
+        let mut sources = Vec::new();
+        let mut problems = Vec::new();
+        for endpoint in endpoints {
+            match audio::Source::start(endpoint) {
+                Ok(source) => sources.push(source),
+                Err(e) => problems.push(format!("start {}: {e}", endpoint.name())),
+            }
+        }
+        let mut mix = audio::Mix::new(sources);
+        let writer = match Writer::open(path, &gpu, fps, hardware, mix.is_some()) {
+            Err(e) if mix.is_some() => {
+                problems.push(format!("add the sound track: {e}"));
+                mix = None;
+                Writer::open(path, &gpu, fps, hardware, false)
+            }
+            opened => opened,
+        };
+        if !problems.is_empty() {
+            attempt.metrics.audio_error = Some(problems.join("; "));
+        }
+        let writer = stage("configure H.264 Sink Writer", writer)?;
+        attempt.metrics.audio = writer.audio.is_some();
         if let Some((is_hardware, name)) = writer.encoder() {
             if hardware && !is_hardware {
                 return Err(error("Sink Writer selected a software encoder"));
@@ -2010,6 +2108,7 @@ impl AttemptContext<'_> {
                 CursorMode::Drawn { scale } => Some(Cursor::new(scale)),
             },
             posters: Vec::with_capacity(3),
+            mix,
         };
         let result = frames.encode(&writer, attempt);
         let posters = std::mem::take(&mut frames.posters);
@@ -2048,9 +2147,33 @@ struct Frames<'a> {
     context: &'a AttemptContext<'a>,
     cursor: Option<Cursor>,
     posters: Vec<(i64, ID3D11Texture2D)>,
+    mix: Option<audio::Mix>,
 }
 
 impl Frames<'_> {
+    /// Writes the sound captured since the last call. `origin` is the timeline's start on
+    /// the capture clock.
+    fn write_audio(
+        &mut self,
+        writer: &Writer,
+        origin: i64,
+        metrics: &mut RecordingMetrics,
+    ) -> Result<()> {
+        let Some(mix) = self.mix.as_mut() else {
+            return Ok(());
+        };
+        let chunk = mix.drain(origin, self.context.clock.now()?);
+        if let Some(lost) = mix.lost() {
+            metrics.audio_error = Some(lost);
+        }
+        match chunk {
+            Some((pcm, time, duration)) => {
+                stage("write AAC sample", writer.write_audio(&pcm, time, duration))
+            }
+            None => Ok(()),
+        }
+    }
+
     fn encode(&mut self, writer: &Writer, attempt: &mut Attempt) -> Result<i64> {
         let clock = &self.context.clock;
         let shared = self.context.shared;
@@ -2088,6 +2211,7 @@ impl Frames<'_> {
                 if shared.stopped() {
                     break;
                 }
+                self.write_audio(writer, origin, metrics)?;
                 let elapsed = clock.now()? - origin;
                 let due = schedule.due(elapsed);
                 if due < slot || elapsed < 0 {
@@ -2205,6 +2329,8 @@ impl Frames<'_> {
         })();
         drop(pending);
         result?;
+        // The sound up to the stop, less `audio::LAG`.
+        self.write_audio(writer, origin, metrics)?;
         if !attempt.had_samples {
             return Err(error("stopped before the first recording frame"));
         }

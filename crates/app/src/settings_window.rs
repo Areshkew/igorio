@@ -901,6 +901,8 @@ pub enum Control {
     RecordingKeys,
     RecordingDetail,
     Recording,
+    MicrophoneTitle,
+    Microphone,
     General,
     NotesFolder,
     ChooseNotes,
@@ -1020,6 +1022,8 @@ const CARD_PATCH: [i32; 4] = [24, 454, 496, 72];
 
 /// Beside "Also carry copied images".
 const CARRY_DETAIL: &str = "Not saved by Keep every screenshot.";
+/// Beside "Microphone".
+const RECORDING_DETAIL: &str = "Records the screen as MP4. Alt + wheel zooms.";
 
 const ITEMS: &[Item] = &[
     item(GeneralTab, Kind::Radio, "General", [24, 12, 107, 32]),
@@ -1060,13 +1064,12 @@ const ITEMS: &[Item] = &[
     // The chips are the user's chords (`recording_chords`), drawn from the settings.
     item(RecordingKeys, Kind::Keys, "", [149, 271, 315, 20]),
     item(Recording, Kind::Switch, "Screen recording", [470, 267, 50, 28]),
-    item(
-        RecordingDetail,
-        Kind::Detail,
-        "Records the screen under the cursor as MP4. Alt + wheel zooms.",
-        [24, 294, 440, 18],
-    ),
-    item(General, Kind::Heading, "General", [24, 321, 496, 22]),
+    // The microphone shares the detail's line, as Carry does: the page has no room for a
+    // line of its own.
+    item(RecordingDetail, Kind::Detail, RECORDING_DETAIL, [24, 299, 346, 22]),
+    item(MicrophoneTitle, Kind::Title, "Microphone", [376, 299, 88, 22]),
+    item(Microphone, Kind::Switch, "Record microphone", [470, 296, 50, 28]),
+    item(General, Kind::Heading, "General", [24, 325, 496, 22]),
     item(NotesFolder, Kind::Title, "Notes folder", [24, 348, 496, 20]),
     item(ChooseNotes, Kind::Push("&Choose…"), "&Choose notes folder…", [24, 371, 77, 24]),
     item(OpenNotes, Kind::Push("Open"), "Open notes folder", [107, 371, 55, 24]),
@@ -2728,6 +2731,7 @@ impl Window<'_> {
                     (Large, settings.card_size == CardSize::Large),
                     (Launch, model.launch.as_ref().is_ok_and(|&on| on)),
                     (Carry, settings.carry_copied_images),
+                    (Microphone, settings.record_microphone),
                 ],
                 model.load_error.is_none(),
                 model.launch.is_ok(),
@@ -2744,7 +2748,7 @@ impl Window<'_> {
             let mut motion = self.motion.borrow_mut();
             let duration = if self.started.get() { motion.duration(SWITCH_MS) } else { 0.0 };
             for (id, selected) in checked {
-                if matches!(id, Screenshots | Keep | Carry | Notes | Recording | Launch) {
+                if matches!(id, Screenshots | Keep | Carry | Notes | Recording | Microphone | Launch) {
                     motion.buttons[id.index()].checked.retarget(
                         if selected { 1.0 } else { 0.0 },
                         now,
@@ -3005,6 +3009,11 @@ impl Window<'_> {
             Carry => {
                 let mut model = self.model.borrow_mut();
                 model.settings.carry_copied_images = !model.settings.carry_copied_images;
+            }
+            // Read when a recording starts.
+            Microphone => {
+                let mut model = self.model.borrow_mut();
+                model.settings.record_microphone = !model.settings.record_microphone;
             }
             Small | Medium | Large => {
                 self.model.borrow_mut().settings.card_size = match item.id {

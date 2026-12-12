@@ -125,6 +125,7 @@ fn tab_order(hwnd: HWND) -> bool {
             Carry,
             Notes,
             Recording,
+            Microphone,
             ChooseNotes,
             OpenNotes,
             ResetNotes,
@@ -168,6 +169,7 @@ fn verify_controls(
         (Carry, "Also carry copied images", expected.carry_copied_images, true),
         (Notes, "Notes", expected.is_enabled("igorio.notes"), true),
         (Recording, "Screen recording", expected.is_enabled("igorio.screen-recording"), true),
+        (Microphone, "Record microphone", expected.record_microphone, true),
         (Small, "Small", false, true),
         (Medium, "Medium", true, true),
         (Large, "Large", false, true),
@@ -215,10 +217,8 @@ fn verify_controls(
                 (NotesDetail, "A sticky note opens where you click, saved as Markdown."),
                 (RecordingTitle, "Screen recording"),
                 (RecordingKeys, recording_keys.as_str()),
-                (
-                    RecordingDetail,
-                    "Records the screen under the cursor as MP4. Alt + wheel zooms.",
-                ),
+                (RecordingDetail, "Records the screen as MP4. Alt + wheel zooms."),
+                (MicrophoneTitle, "Microphone"),
                 (General, "General"),
                 (NotesFolder, "Notes folder"),
                 (CapturesFolder, "Captures folder"),
@@ -264,6 +264,14 @@ fn verify_controls(
         checks.check(
             &format!("Also carry copied images {on} saves and publishes"),
             disk(controller, path, &expected) && checked(child(hwnd, Carry)) == on,
+        );
+    }
+    for on in [true, false] {
+        click(hwnd, Microphone);
+        expected.record_microphone = on;
+        checks.check(
+            &format!("Record microphone {on} saves and publishes"),
+            disk(controller, path, &expected) && checked(child(hwnd, Microphone)) == on,
         );
     }
     for _ in 0..2 {
@@ -1356,6 +1364,7 @@ fn run(cycles_done: &AtomicBool) -> Result<bool> {
             Carry,
             Notes,
             Recording,
+            Microphone,
             ChooseNotes,
             OpenNotes,
             ResetNotes,

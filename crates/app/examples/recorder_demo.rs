@@ -1,4 +1,4 @@
-//! Run with cargo run -p igorio-app --example recorder_demo --release -- [seconds] [--drawn].
+//! Run with cargo run -p igorio-app --example recorder_demo --release -- [seconds] [--drawn] [--microphone].
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -26,13 +26,16 @@ fn main() -> ExitCode {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut duration = None;
     let mut mode = CursorMode::System;
+    let mut microphone = false;
     for arg in std::env::args().skip(1) {
         if arg == "--drawn" {
             mode = CursorMode::Drawn { scale: 2.0 };
+        } else if arg == "--microphone" {
+            microphone = true;
         } else if duration.is_none() {
             duration = Some(arg.parse::<f64>()?);
         } else {
-            return Err("usage: recorder_demo [seconds] [--drawn]".into());
+            return Err("usage: recorder_demo [seconds] [--drawn] [--microphone]".into());
         }
     }
     let duration = duration.unwrap_or(5.0);
@@ -42,6 +45,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/recorder-demo");
     let mut config = RecordingConfig::new(MonitorId::under_cursor()?, folder);
     config.cursor = mode;
+    config.microphone = microphone;
     let mut recorder = Recorder::start(config)?;
     let budget = Duration::from_secs_f64(duration + 15.0);
     let deadline = Instant::now() + budget;

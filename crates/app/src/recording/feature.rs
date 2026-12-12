@@ -521,6 +521,7 @@ impl RecordingFeature {
             }
             let mut config = RecordingConfig::new(monitor, folder.clone());
             config.cursor = CursorMode::Drawn { scale: CURSOR_SCALE };
+            config.microphone = settings.record_microphone;
             Recorder::start(config).map(|recorder| (recorder, folder)).map_err(|e| e.to_string())
         }));
         self.line(now, "recorder: starting");
@@ -607,6 +608,10 @@ impl RecordingFeature {
                 }
                 RecorderEvent::Finished { file, poster, scale, duration } => {
                     self.line(now, &format!("saved {} ({duration:.1} s)", file.display()));
+                    let metrics = self.recorder.as_ref().and_then(Recorder::metrics);
+                    if let Some(error) = metrics.and_then(|m| m.audio_error) {
+                        self.line(now, &format!("recorder: {error}"));
+                    }
                     out.carry = Some(Finished {
                         file,
                         poster,

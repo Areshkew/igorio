@@ -47,6 +47,9 @@ pub struct Settings {
     /// Also carry images copied in other apps, such as a browser's "Copy image". They are
     /// not screenshots, so they are never kept. Default false.
     pub carry_copied_images: bool,
+    /// Screen recordings also record the default microphone, mixed with the system sound.
+    /// Default false.
+    pub record_microphone: bool,
     pub launch_at_login: bool,
     /// Size of the screenshot cards. An unknown value is ignored and gives the default.
     #[serde(default, deserialize_with = "card_size_or_default")]
