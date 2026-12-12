@@ -492,6 +492,27 @@ impl UiaNode {
             index: 0,
         })
     }
+
+    /// [`UiaNode::from_chain`] with `child` added (classified) under the hit's ancestor
+    /// `level` (1 is the parent): an element next to the hit. None when there is no such
+    /// ancestor.
+    pub fn from_chain_with_child(
+        elements: Vec<ElementInfo>,
+        level: usize,
+        mut child: ElementInfo,
+    ) -> Option<UiaNode> {
+        let node = UiaNode::from_chain(elements)?;
+        let mut tree = Arc::try_unwrap(node.tree).ok()?;
+        if level == 0 || level >= tree.nodes.len() {
+            return None;
+        }
+        child.classify();
+        tree.push_child(level, child);
+        Some(UiaNode {
+            tree: Arc::new(tree),
+            index: 0,
+        })
+    }
 }
 
 impl std::fmt::Debug for UiaNode {

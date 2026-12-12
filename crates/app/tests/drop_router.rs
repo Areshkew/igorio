@@ -3045,6 +3045,51 @@ fn only_target_reads_after_the_send_count() {
     assert!(rig.s.card(id).is_some());
 }
 
+/// ZapFast (egui): the message list reports its last item over the composer, so the hit is
+/// a list item; the composer next to it, under the point, is the target. A button over a
+/// field stays a button.
+#[test]
+fn a_field_under_a_row_reported_over_it_is_the_target() {
+    let composer = ElementInfo {
+        value_pattern: true,
+        value_read_only: Some(false),
+        text_pattern: true,
+        focusable: true,
+        framework: "AccessKit".into(),
+        frame: Some(Rect::new(450.0, 390.0, 600.0, 24.0)),
+        ..el(UIA_EditControlTypeId)
+    };
+    let over = |control: UIA_CONTROLTYPE_ID| {
+        let hit = ElementInfo {
+            framework: "AccessKit".into(),
+            frame: Some(Rect::new(450.0, 300.0, 600.0, 120.0)),
+            ..el(control)
+        };
+        let list = ElementInfo {
+            framework: "AccessKit".into(),
+            ..el(UIA_ListControlTypeId)
+        };
+        let pane = ElementInfo {
+            framework: "AccessKit".into(),
+            ..el(UIA_PaneControlTypeId)
+        };
+        Snapshot {
+            hit: UiaNode::from_chain_with_child(
+                vec![hit, list, pane, window()],
+                2,
+                composer.clone(),
+            )
+            .unwrap(),
+            ..snapshot(target("zapfast.exe", false), vec![window()], None)
+        }
+    };
+    let row = spot_from_snapshot(&over(UIA_ListItemControlTypeId), AT);
+    assert!(row.editable && !row.editable_hit && !row.activating);
+    assert_eq!(row.surface(), Surface::Field);
+    let button = spot_from_snapshot(&over(UIA_ButtonControlTypeId), AT);
+    assert!(button.activating);
+}
+
 #[test]
 fn aria_cells_options_and_tabs_are_activating() {
     for aria in ["gridcell", "option", "tab", "treeitem", "columnheader"] {

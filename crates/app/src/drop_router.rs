@@ -241,6 +241,39 @@ pub const ACTIVATING_ROLES: &[&str] = &[
     "AXIncrementor",
 ];
 
+/// The [`ACTIVATING_ROLES`] a press acts on (buttons, links, menu items, value controls). A
+/// double-click on one of these is never a paste, even over a field. On the other
+/// activating spots (a row, window chrome) a field found under the point
+/// (`editable_target`) wins: some apps report an element over their own text field
+/// (ZapFast, an egui app, reports its message list over the composer), so the hit there is
+/// a row although the user clicked the field.
+pub const PRESSABLE_ROLES: &[&str] = &[
+    "AXMenuItem",
+    "AXMenuButton",
+    "AXButton",
+    "AXLink",
+    "AXRadioButton",
+    "AXCheckBox",
+    "AXPopUpButton",
+    "AXScrollBar",
+    "AXValueIndicator",
+    "AXSlider",
+    "AXIncrementor",
+];
+
+/// The [`ACTIVATING_ARIA_ROLES`] a press acts on, like [`PRESSABLE_ROLES`].
+pub const PRESSABLE_ARIA_ROLES: &[&str] = &[
+    "tab",
+    "link",
+    "button",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "switch",
+    "checkbox",
+    "radio",
+];
+
 // Hints shown on the card.
 pub const HINT_PASTED: &str = "pasted";
 pub const HINT_PASTED_PATH: &str = "pasted path";
@@ -275,9 +308,9 @@ pub const NOTE_TIMEOUT: f64 = 10.0;
 pub const HINT_UNCERTAIN: &str = "check the paste · still holding it";
 /// How long after the paste keys the probe may still confirm a paste (`OutcomeRules`).
 pub const PROBE_TIMEOUT: f64 = 3.0;
-/// The keyboard focus is not in the target field (the canvas text, used for "the paste
-/// would go nowhere").
-pub const HINT_NOT_FOCUSED: &str = HINT_CANVAS_FAILED;
+/// The keyboard focus is not in the target field: the paste would go nowhere. Its own text,
+/// so a user's report tells it from a canvas that read nothing.
+pub const HINT_NOT_FOCUSED: &str = "the field didn't take focus · still holding it";
 
 /// Deadline of the folder lookup (`explorer::DEFAULT_DEADLINE`).
 pub const FOLDER_DEADLINE: f64 = 0.5;
@@ -470,6 +503,8 @@ pub struct Spot {
     pub chromium: bool,
     /// The hit is window chrome or a control ([`ACTIVATING_ROLES`]) and takes no text.
     pub activating: bool,
+    /// The hit or an ancestor is a control a press acts on ([`PRESSABLE_ROLES`]).
+    pub pressable: bool,
     /// Only with `want_focus`.
     pub focused: Option<Focus>,
     /// The point the answer is about (None for spots built by hand).
@@ -497,6 +532,7 @@ impl Spot {
             canvas: CanvasFacts::default(),
             chromium: false,
             activating: false,
+            pressable: false,
             focused: None,
             point: None,
             hit_desc: Desc::default(),
@@ -980,12 +1016,23 @@ pub fn spot_from_snapshot(snapshot: &Snapshot, point: (i32, i32)) -> Spot {
             ACTIVATING_ROLES.contains(&e.role)
                 || ACTIVATING_ARIA_ROLES.contains(&e.aria_role.as_str())
         });
+    spot.pressable = spot.activating
+        && chain.iter().any(|n| {
+            let e = n.element();
+            PRESSABLE_ROLES.contains(&e.role)
+                || PRESSABLE_ARIA_ROLES.contains(&e.aria_role.as_str())
+        });
     let at = Point::new(point.0 as f64, point.1 as f64);
     if spot.editable_hit {
         spot.editable = true;
     } else if let Some(nearby) = editable_target(at, &hit) {
         spot.editable = true;
         spot.field_role = Some(nearby.element().role.to_string());
+        // A field under the point beats a row or window chrome reported over it (see
+        // [`PRESSABLE_ROLES`]); never a button.
+        if !spot.pressable {
+            spot.activating = false;
+        }
     }
     spot
 }
