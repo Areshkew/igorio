@@ -284,7 +284,7 @@ const SCENES = [
   { title: 'Shake to let go', keys: 'shake', text: 'Shake once to drop the top card. Keep shaking to drop them all.', start: 11, end: 16, still: 14.25 },
   { title: 'Notes', keys: 'hold [Alt]', text: 'Hold Alt anywhere except a text box, then pick New note. Notes take Markdown.', start: 16, end: 25, still: 22.8 },
   { title: 'Pin to screen', keys: 'hold [Alt]', text: 'Keep a screenshot on top while you work. Drag to move, scroll to resize.', start: 25, end: 33, still: 31.95 },
-  { title: 'Record the screen', keys: '[Ctrl][Shift][6]', text: 'Records the screen under the cursor to MP4. Zoom with Alt + scroll, draw with Ctrl+Shift+7.', start: 33, end: 43, still: 37.9 },
+  { title: 'Record the screen', keys: '[Ctrl][Shift][6]', text: 'Records the screen under the cursor to MP4, with sound. Zoom with Alt + scroll, draw with Ctrl+Shift+7.', start: 33, end: 43, still: 37.9 },
 ];
 
 // Keys shown on the screen while they are pressed: [from, to, keys].
