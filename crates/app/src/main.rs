@@ -34,6 +34,7 @@ use igorio_app::snip::{Snip, SnipEvent, Source};
 use igorio_app::state::{IgorioState, Hidden};
 use igorio_app::tray::{EndRequest, MenuItem, Tray};
 use igorio_app::uia::Requester;
+use igorio_app::updater::{Event as UpdateEvent, Updater};
 use igorio_core::geom::Point;
 use igorio_core::ink::InkTool;
 use igorio_core::shake::{ShakeGate, ShakeResult};
@@ -68,6 +69,7 @@ const MENU_PEN: u32 = 7;
 const MENU_HIGHLIGHTER: u32 = 8;
 const MENU_NOTES_PANEL: u32 = 9;
 const MENU_GUIDE: u32 = 10;
+const MENU_UPDATE: u32 = 11;
 /// A recent note in the tray menu: this id plus its place in the list.
 const MENU_NOTE_BASE: u32 = 100;
 /// How long stopping the notes may take: saving the text and closing the windows.
@@ -1470,6 +1472,9 @@ fn main() -> windows::core::Result<()> {
     let action_notes = Rc::clone(&notes);
     let menu_recording = Rc::clone(&recording);
     let action_recording = Rc::clone(&recording);
+    let updater = Rc::new(RefCell::new(Updater::new()));
+    let menu_updater = Rc::clone(&updater);
+    let action_updater = Rc::clone(&updater);
     let tray = Tray::new(
         "Igorio",
         Box::new(move || {
@@ -1493,8 +1498,11 @@ fn main() -> windows::core::Result<()> {
                 items.push(MenuItem::Separator);
                 items.extend(section);
             }
+            items.push(MenuItem::Separator);
+            if let Some((label, enabled)) = menu_updater.borrow().menu() {
+                items.push(MenuItem::Action { id: MENU_UPDATE, label, enabled, checked: false });
+            }
             items.extend([
-                MenuItem::Separator,
                 MenuItem::action(MENU_GUIDE, "Guide…"),
                 MenuItem::action(MENU_SETTINGS, "Settings…"),
                 MenuItem::action(MENU_QUIT, "Quit"),
@@ -1506,6 +1514,7 @@ fn main() -> windows::core::Result<()> {
             MENU_ADD_DEMO => action_app.borrow_mut().add_demo(),
             MENU_SETTINGS => action_settings.set(true),
             MENU_GUIDE => action_guide.set(true),
+            MENU_UPDATE => action_updater.borrow_mut().install(),
             // SAFETY: posts WM_QUIT to this thread's own queue.
             MENU_QUIT => unsafe { PostQuitMessage(0) },
             // The loop's pass right after this message starts or stops it.
@@ -1793,6 +1802,18 @@ fn main() -> windows::core::Result<()> {
                 detector.stop();
             }
             notes.borrow_mut().health(now);
+            let notice = match updater.borrow_mut().poll() {
+                Some(UpdateEvent::Found(version)) => {
+                    Some(format!("Igorio {version} is available. Pick Update in the tray menu."))
+                }
+                Some(UpdateEvent::Failed(why)) => Some(format!("The update did not install: {why}.")),
+                None => None,
+            };
+            if let Some(notice) = notice
+                && let Err(error) = tray.notice("Igorio", &notice)
+            {
+                eprintln!("{notice} ({error})");
+            }
         }
         wakes.truncate(permanent_wakes);
         if let Some(snip) = &detector.active {

@@ -26,3 +26,4 @@ pub mod snip;
 pub mod state;
 pub mod tray;
 pub mod uia;
+pub mod updater;

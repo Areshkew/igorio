@@ -25,6 +25,12 @@ try {
     & $Iscc "/DIgorioVersion=$version" "/DIgorioExe=$exe" "/DFallbackExe=$fallback" `
         "/O$dist\installer" (Join-Path $PSScriptRoot 'Igorio.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
+
+    # The release assets the updater looks for: the installer and its SHA-256.
+    $setup = Join-Path $dist 'installer\Igorio-Setup.exe'
+    Copy-Item -LiteralPath (Join-Path $dist "installer\Igorio-Setup-$version.exe") -Destination $setup -Force
+    $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+    Set-Content -LiteralPath "$setup.sha256" -Value "$hash  Igorio-Setup.exe" -Encoding ascii
 } finally {
     Pop-Location
 }

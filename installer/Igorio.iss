@@ -32,10 +32,18 @@ Name: "{commonprograms}\Igorio"; Filename: "{app}\igorio.exe"; WorkingDir: "{app
 
 [Run]
 Filename: "{app}\igorio.exe"; Description: "Launch Igorio"; WorkingDir: "{app}"; Flags: postinstall shellexec nowait skipifsilent runasoriginaluser unchecked
+; After an update from the tray menu (silent, /UPDATE=1), start Igorio again. Post-install, so
+; it runs after CurStepChanged signs the executable.
+Filename: "{app}\igorio.exe"; WorkingDir: "{app}"; Flags: postinstall shellexec nowait runasoriginaluser; Check: IsUpdate
 
 [Code]
 const
   CloseMessage = 'Quit Igorio from its notification area menu, then try again.';
+
+function IsUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:UPDATE|0}') = '1');
+end;
 
 function RunSupport(const Action: String): Boolean;
 var
